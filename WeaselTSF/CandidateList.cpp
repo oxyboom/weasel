@@ -4,9 +4,35 @@
 #include "CandidateList.h"
 #include <KeyEvent.h>
 #include <math.h>
+#include <cwchar>
 
 using namespace std;
 using namespace weasel;
+
+namespace {
+
+// Experimental, opt-in workaround for rime/weasel issue #1964.
+// Limit the override to Dota 2; other TSF clients keep normal behavior.
+bool ForceDotaCandidateWindow() {
+  wchar_t path[MAX_PATH] = {};
+  const DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+  if (length == 0 || length >= ARRAYSIZE(path))
+    return false;
+
+  const wchar_t* name = std::wcsrchr(path, L'\\');
+  name = name ? name + 1 : path;
+  if (_wcsicmp(name, L"dota2.exe") != 0)
+    return false;
+
+  DWORD value = 0;
+  DWORD size = sizeof(value);
+  return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
+                      L"ForceShowCandidateWindow", RRF_RT_REG_DWORD, nullptr,
+                      &value, &size) == ERROR_SUCCESS &&
+         value == 1;
+}
+
+}  // namespace
 
 CCandidateList::CCandidateList(com_ptr<WeaselTSF> pTextService)
     : _ui(make_unique<UI>()), _tsf(pTextService), _pbShow(TRUE) {
@@ -309,6 +335,10 @@ void CCandidateList::StartUI() {
   if (FAILED(pUIElementMgr->BeginUIElement(this, &_pbShow, &uiid)))
     return;
   _uiStarted = true;
+  // Keep TSF's normal UI lifecycle. Override the show flag only after a
+  // successful BeginUIElement, and only for the opt-in Dota 2 workaround.
+  if (!_pbShow && ForceDotaCandidateWindow())
+    _pbShow = TRUE;
   // pUIElementMgr->UpdateUIElement(uiid);
   if (_pbShow) {
     _ui->style() = _style;
